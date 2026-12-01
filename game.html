@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Star Catcher — a tiny game from one prompt</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b1026; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="game" width="1920" height="1080"></canvas>
+<script>
+"use strict";
+// Star Catcher: a fox under a night sky, catching falling stars.
+// One file, no libraries. Move with the mouse or the arrow keys;
+// if nobody drives for a moment, the fox plays by itself (demo mode).
+
+const cv = document.getElementById("game");
+const ctx = cv.getContext("2d");
+const W = cv.width, H = cv.height;
+const GROUND = H - 150;
+
+let foxX = W / 2, targetX = W / 2, lastTouch = -10;
+let stars = [], sparks = [], score = 0, misses = 0, t = 0;
+let keys = {};
+
+const sky = [];
+for (let i = 0; i < 130; i++) {
+  sky.push({ x: Math.random() * W, y: Math.random() * (GROUND - 80), r: Math.random() * 2.2 + 0.6, p: Math.random() * 6.28 });
+}
+
+addEventListener("mousemove", e => { targetX = e.clientX * W / innerWidth; lastTouch = t; });
+addEventListener("keydown", e => { keys[e.key] = true; lastTouch = t; });
+addEventListener("keyup", e => { keys[e.key] = false; });
+
+function spawnStar() {
+  stars.push({ x: 80 + Math.random() * (W - 160), y: -30, vy: 260 + Math.random() * 140 + t * 2.2, sway: Math.random() * 6.28, r: 17 + Math.random() * 9 });
+}
+
+function drawStar(x, y, r, rot) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 === 0 ? r : r * 0.45, a = i * Math.PI / 5 - Math.PI / 2;
+    ctx[i ? "lineTo" : "moveTo"](Math.cos(a) * rad, Math.sin(a) * rad);
+  }
+  ctx.closePath();
+  ctx.fillStyle = "#ffd94d"; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "#e8a812"; ctx.stroke();
+  ctx.restore();
+}
+
+function drawFox(x) {
+  const y = GROUND + 58;
+  ctx.save(); ctx.translate(x, y);
+  // tail
+  ctx.beginPath(); ctx.moveTo(52, 6); ctx.quadraticCurveTo(118, -6, 104, -52);
+  ctx.quadraticCurveTo(84, -18, 58, -22); ctx.closePath();
+  ctx.fillStyle = "#f5852a"; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(104, -52); ctx.quadraticCurveTo(112, -30, 100, -18);
+  ctx.quadraticCurveTo(90, -26, 88, -38); ctx.closePath();
+  ctx.fillStyle = "#fff3e0"; ctx.fill();
+  // ears
+  for (const s of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(s * 30, -58); ctx.lineTo(s * 58, -118); ctx.lineTo(s * 78, -52); ctx.closePath();
+    ctx.fillStyle = "#f5852a"; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(s * 44, -66); ctx.lineTo(s * 56, -98); ctx.lineTo(s * 64, -60); ctx.closePath();
+    ctx.fillStyle = "#263238"; ctx.fill();
+  }
+  // head
+  ctx.beginPath(); ctx.ellipse(0, -18, 76, 62, 0, 0, 6.29);
+  ctx.fillStyle = "#f5852a"; ctx.fill();
+  // muzzle
+  ctx.beginPath(); ctx.ellipse(0, 8, 40, 26, 0, 0, 6.29);
+  ctx.fillStyle = "#fff3e0"; ctx.fill();
+  // eyes and nose
+  ctx.fillStyle = "#263238";
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(s * 30, -26, 7, 0, 6.29); ctx.fill(); }
+  ctx.beginPath(); ctx.ellipse(0, -2, 9, 6.5, 0, 0, 6.29); ctx.fill();
+  ctx.restore();
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000); last = now; t += dt;
+
+  // --- drive the fox: player input, else the demo autopilot
+  if (keys["ArrowLeft"]) targetX -= 1500 * dt;
+  if (keys["ArrowRight"]) targetX += 1500 * dt;
+  if (t - lastTouch > 2.5 && stars.length) {
+    let best = null;
+    for (const s of stars) if (!best || s.y > best.y) best = s;
+    if (best) targetX = best.x + Math.sin(t * 1.7) * 26; // a little wobble, so it can miss
+  }
+  targetX = Math.max(90, Math.min(W - 90, targetX));
+  foxX += Math.max(-1250 * dt, Math.min(1250 * dt, targetX - foxX));
+
+  if (Math.random() < dt * 1.5) spawnStar();
+
+  // --- sky
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, "#0b1026"); grad.addColorStop(1, "#1c2a52");
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+  for (const s of sky) {
+    ctx.globalAlpha = 0.35 + 0.3 * Math.sin(t * 2 + s.p);
+    ctx.fillStyle = "#cfe0ff"; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.29); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = "#131c3a"; ctx.fillRect(0, GROUND + 96, W, H - GROUND);
+  ctx.strokeStyle = "#2c3f74"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(0, GROUND + 96); ctx.lineTo(W, GROUND + 96); ctx.stroke();
+
+  // --- stars falling, catching, missing
+  const keep = [];
+  for (const s of stars) {
+    s.y += s.vy * dt; s.sway += dt * 2;
+    const sx = s.x + Math.sin(s.sway) * 14;
+    if (s.y > GROUND + 30 && Math.abs(sx - foxX) < 96) {
+      score++;
+      for (let i = 0; i < 10; i++) sparks.push({ x: sx, y: s.y, vx: (Math.random() - 0.5) * 320, vy: -Math.random() * 260, life: 0.5 });
+      continue;
+    }
+    if (s.y > GROUND + 92) { misses++; continue; }
+    drawStar(sx, s.y, s.r, Math.sin(s.sway) * 0.4);
+    keep.push(s);
+  }
+  stars = keep;
+
+  for (const p of sparks) {
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 500 * dt; p.life -= dt;
+    if (p.life > 0) { ctx.globalAlpha = p.life * 1.6; drawStar(p.x, p.y, 7, p.x); }
+  }
+  ctx.globalAlpha = 1; sparks = sparks.filter(p => p.life > 0);
+
+  drawFox(foxX);
+
+  // --- HUD
+  ctx.fillStyle = "#ffd94d"; ctx.font = "bold 54px system-ui, sans-serif"; ctx.textAlign = "left";
+  ctx.fillText("★ " + score, 44, 76);
+  ctx.fillStyle = "#8fa3d9"; ctx.font = "bold 34px system-ui, sans-serif"; ctx.textAlign = "right";
+  ctx.fillText("missed " + misses, W - 44, 70);
+  ctx.fillStyle = "#e8eeff"; ctx.font = "bold 40px system-ui, sans-serif"; ctx.textAlign = "center";
+  ctx.fillText("STAR CATCHER", W / 2, 74);
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
